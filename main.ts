@@ -1,4 +1,4 @@
-// Token Radar radar-2 entry (Node 22, standard library only).
+// Token Radar radar-3 entry (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input
 // <file|dir>), scores every rankable pre-token protocol with the model in
@@ -95,6 +95,8 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: calibration from ${radar.calibration.comp_count} live comparables, global median ${radar.calibration.global_median}x, total implied $${(radar.total_implied_usd / 1e9).toFixed(2)}B\n` +
+    `token radar: value fit on ${radar.value_fit.comp_count} live comparables, log-log slope ${radar.value_fit.slope}, LOO median miss x${radar.value_fit.loo_median_miss_x} (flat x${radar.value_fit.flat_median_miss_x}), walk-forward x${radar.value_fit.wf_median_miss_x} (flat x${radar.value_fit.wf_flat_median_miss_x})\n` +
+    `token radar: launch odds Brier ${radar.odds_fit.brier} (base ${radar.odds_fit.brier_base}), total expected $${(radar.total_implied_usd / 1e9).toFixed(2)}B, verdicts farm ${radar.verdict_counts.farm} / thin ${radar.verdict_counts.thin} / skip ${radar.verdict_counts.skip}\n` +
+    `token radar: ledger ${radar.ledger_total} of ${snapshot.protocols.length} protocols accounted for\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

@@ -133,3 +133,23 @@ tbody tr[data-selected="true"] { background: rgba(240, 168, 50, 0.1); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* radar-3 additions: proof strip, ledger, verdicts, sliders, denser table. */
+.proof { margin-top: var(--s4); padding: var(--s2) var(--s4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--muted); font-size: 13px; line-height: 1.55; }
+.proof b { color: var(--accent); font-weight: 600; }
+.ledger { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; padding-top: var(--s3); border-top: 1px solid var(--border); }
+.ledger b { color: var(--ink); font-weight: 600; }
+.lane { padding: 1px 8px; border: 1px solid var(--border); border-radius: 20px; white-space: nowrap; }
+.sliders { display: flex; flex-wrap: wrap; gap: var(--s4); align-items: center; color: var(--muted); font-size: 12px; }
+.sliders label { display: flex; align-items: center; gap: var(--s2); }
+.sliders input[type="range"] { accent-color: var(--accent); width: 140px; }
+.sliders output { font-family: var(--font-num); color: var(--ink); font-size: 13px; }
+.numcol { display: grid; gap: 1px; }
+.numcol .sub { font-size: 11px; }
+.verdict { display: inline-block; padding: 1px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.verdict.farm { background: rgba(53, 192, 141, 0.16); color: var(--teal); border: 1px solid rgba(53, 192, 141, 0.45); }
+.verdict.thin { background: rgba(240, 168, 50, 0.14); color: var(--accent); border: 1px solid rgba(240, 168, 50, 0.45); }
+.verdict.skip { background: rgba(157, 176, 191, 0.12); color: #c4d2dd; border: 1px solid #3a5068; }
+.lede { padding: var(--s5) 0 var(--s4); }
+.chart { gap: 5px; }
+th, td { padding: 7px 10px; }
