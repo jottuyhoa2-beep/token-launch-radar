@@ -1,4 +1,4 @@
-/* Token Radar radar-2 theme. Dark desk: ink navy, amber for value, teal for
+/* Token Radar radar-4 theme. Dark desk: ink navy, amber for value, teal for
    growth. One palette, two radii, two families; everything else is spacing,
    a hairline and a type step. */
 :root {
@@ -134,7 +134,7 @@ tbody tr[data-selected="true"] { background: rgba(240, 168, 50, 0.1); }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 
-/* radar-3 additions: proof strip, ledger, verdicts, sliders, denser table. */
+/* radar-4 additions: proof strip, ledger, verdicts, sliders, denser table. */
 .proof { margin-top: var(--s4); padding: var(--s2) var(--s4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--muted); font-size: 13px; line-height: 1.55; }
 .proof b { color: var(--accent); font-weight: 600; }
 .ledger { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; padding-top: var(--s3); border-top: 1px solid var(--border); }

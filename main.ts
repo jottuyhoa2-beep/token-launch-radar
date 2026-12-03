@@ -1,4 +1,4 @@
-// Token Radar radar-3 entry (Node 22, standard library only).
+// Token Radar radar-4 entry (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input
 // <file|dir>), scores every rankable pre-token protocol with the model in
@@ -10,9 +10,9 @@
 // The dashboard is a static page, no framework and no network:
 // dashboard/index.html, dashboard/app.css and dashboard/app.js read
 // /output/data.js, which this program writes from the same board. The model
-// calibrates its multiples from the snapshot's own live-token protocols, so
-// the board it writes is the model's claim on this snapshot's figures, and
-// the page recomputes every row from those same figures.
+// fits its curve and its launch odds from the snapshot's own live-token
+// protocols, so the board it writes is the model's claim on this snapshot's
+// figures, and the page recomputes every row from those same figures.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -96,7 +96,7 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
     `token radar: value fit on ${radar.value_fit.comp_count} live comparables, log-log slope ${radar.value_fit.slope}, LOO median miss x${radar.value_fit.loo_median_miss_x} (flat x${radar.value_fit.flat_median_miss_x}), walk-forward x${radar.value_fit.wf_median_miss_x} (flat x${radar.value_fit.wf_flat_median_miss_x})\n` +
-    `token radar: launch odds Brier ${radar.odds_fit.brier} (base ${radar.odds_fit.brier_base}), total expected $${(radar.total_implied_usd / 1e9).toFixed(2)}B, verdicts farm ${radar.verdict_counts.farm} / thin ${radar.verdict_counts.thin} / skip ${radar.verdict_counts.skip}\n` +
+    `token radar: launch odds Brier ${radar.odds_fit.brier} (base ${radar.odds_fit.brier_base}), holdout ${radar.odds_fit.holdout_brier} (base ${radar.odds_fit.holdout_base}), walk-forward ${radar.odds_fit.wf_brier} (base ${radar.odds_fit.wf_base}), total expected $${(radar.total_implied_usd / 1e9).toFixed(2)}B, verdicts farm ${radar.verdict_counts.farm} / thin ${radar.verdict_counts.thin} / skip ${radar.verdict_counts.skip}\n` +
     `token radar: ledger ${radar.ledger_total} of ${snapshot.protocols.length} protocols accounted for\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

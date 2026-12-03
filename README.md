@@ -1,4 +1,4 @@
-# Token Launch Radar — radar-3
+# Token Launch Radar — radar-4
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/jottuyhoa2-beep/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
@@ -25,21 +25,25 @@ bounty, $1,325 in USDC.
   across listing cohorts (the walk-forward cohort's own slope is negative),
   so shrinkage keeps the curve from extrapolating in the wrong direction.
   No per-category offsets: they hurt held-out accuracy, so every category
-  takes the pooled curve alone. The curve is validated leave-one-out
+  takes the pooled curve alone. The fitted value is the curve at the
+  protocol's TVL, nothing else: growth, maturity and breadth multipliers
+  were tried and dropped. The curve is validated leave-one-out
   (median miss x2.70, against x4.42 for a flat multiple) and walk-forward
   (x2.73 against x3.28), both by brute-force refit.
 - Fits launch odds with a logistic regression on the snapshot's own 758
-  protocols (log TVL, age, 7d growth, chain count): Brier 0.227 against
-  a 0.248 base rate, 0.247 on an 80/20 holdout. A hash-of-slug noise
-  feature fitted beside the real ones moves nothing.
+  protocols (log TVL, age, 7d growth, chain count, and the category's
+  shrunk launch rate, m=50): Brier 0.191 against a 0.248 base rate,
+  0.215 on an 80/20 holdout (base 0.249) and 0.207 walk-forward
+  (base 0.223). A hash-of-slug noise feature fitted beside the real ones
+  moves nothing (noise Brier 0.191).
 - Expected value = the fitted value if it launches, times the odds that
   it does, with the middle-half range from the leave-one-out residuals.
-  Total expected value $1.18B; top is Polymarket International at $17.3M.
+  Total expected value $1.27B; top is Bittensor dTAO at $16.1M.
 - Every row carries a six-step farm plan with a cost and a time for each
   step, and a verdict: Farm, Thin or Skip, from the expected airdrop
   against the gas the plan costs, at a deposit and drop share the reader
-  can slide. At the defaults ($1,000, 5%) the board holds 14 Farm, 42
-  Thin and 142 Skip.
+  can slide. At the defaults ($1,000, 5%) the board holds 17 Farm, 43
+  Thin and 138 Skip.
 
 ## Run it
 
@@ -66,9 +70,12 @@ into the output directory, plus `dossier.json` from
 - Expected value is this entry's own claim from the snapshot's figures, never
   a prediction that a token will launch, when it will, or what it will trade at.
 - The launch odds describe the snapshot's record. Their walk-forward
-  Brier (0.231 vs a 0.223 base rate) is reported in the Method tab's
-  validation table alongside the other checks, where every number the
-  model produced is shown.
+  Brier (0.207 vs a 0.223 base rate, and 0.214 vs 0.229 on a second,
+  earlier split) is reported in the Method tab's validation table
+  alongside the other checks, where every number the model produced
+  is shown. The value curve's placebo check is reported honestly too:
+  8 of 200 shuffled fits beat the real one, which still says the curve
+  is unlikely to be luck.
 - Farm verdicts use the pro-rata slice of the drop (deposit divided by TVL).
   Real drops pay by activity, not by capital alone, so the slice is a floor
   for a reader who does every weekly action in the plan.

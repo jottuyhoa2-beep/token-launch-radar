@@ -1,4 +1,4 @@
-// Token Radar radar-3 dashboard. It reads window.RADAR (written beside
+// Token Radar radar-4 dashboard. It reads window.RADAR (written beside
 // dashboard/ by main.ts) and renders the ranked board by expected value, a
 // filterable table, a per-protocol detail drawer with the model's own working,
 // the launch odds and the farm verdict, the live comparables behind the curve,
@@ -13,7 +13,7 @@
   var WATCH = {};
   (DATA.watchlist || []).forEach(function (s) { WATCH[s] = true; });
   var PAGE_SIZE = 25;
-  var state = { q: '', category: 'all', chain: 'all', minTvl: 0, growth: 'all', verdict: 'all', watchOnly: false, tab: 'board', sort: 'implied', dir: -1, page: 1, selected: null, deposit: DATA.farm_deposit_usd || 1000, dropShare: DATA.farm_drop_share || 0.05, sbGrowth: DATA.model.growth_weight, sbMaturity: DATA.model.maturity_range, sbOn: false };
+  var state = { q: '', category: 'all', chain: 'all', minTvl: 0, growth: 'all', verdict: 'all', watchOnly: false, tab: 'board', sort: 'implied', dir: -1, page: 1, selected: null, deposit: DATA.farm_deposit_usd || 1000, dropShare: DATA.farm_drop_share || 0.05, sbShrink: DATA.model.slope_shrink, sbOn: false };
 
   function fmtUsd(n) {
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
@@ -47,20 +47,22 @@
   // the board's data are visibly the same arithmetic. The curve and the odds
   // come from the fits in data.js, never from a name.
   function fittedOf(row, model) {
-    var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    var growthMult = 1 + (growth / 100) * model.growth_weight;
-    var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
-    var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-    var breadth = 1 + Math.min(Math.max((row.chains || []).length - 1, 0), model.breadth_max) * model.breadth_step;
-    var logFitted = DATA.value_fit.intercept + DATA.value_fit.slope * Math.log10(Math.max(row.tvl_usd, 1)) + row.category_offset;
-    return Math.max(1, Math.round(Math.pow(10, logFitted) * growthMult * maturity * breadth));
+    return Math.max(1, Math.round(Math.pow(10, DATA.value_fit.intercept + DATA.value_fit.slope * Math.log10(Math.max(row.tvl_usd, 1)))));
+  }
+  function catRateFor(row) {
+    var found = null;
+    (DATA.odds_fit.category_rates || []).forEach(function (c) { if (c.category === (row.category || 'Other')) found = c; });
+    return found;
   }
   function oddsOf(row) {
     var f = DATA.odds_fit;
     var model = DATA.model;
     var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
     var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d)) / 100;
-    var x = [Math.log10(Math.max(row.tvl_usd, 1)), age / 365, growth, Math.log((row.chains || []).length + 1)];
+    var cat = catRateFor(row);
+    var g = Math.min(1 - 1e-3, Math.max(1e-3, f.global_rate));
+    var logit = cat ? cat.logit : Math.log(g / (1 - g));
+    var x = [Math.log10(Math.max(row.tvl_usd, 1)), age / 365, growth, Math.log((row.chains || []).length + 1), logit];
     var s = f.intercept;
     for (var j = 0; j < x.length; j++) s += f.coefs[j] * ((x[j] - f.means[j]) / f.sds[j]);
     return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, s))));
@@ -69,14 +71,6 @@
     var fitted = fittedOf(row, model);
     var odds = Math.round(oddsOf(row) * 1e4) / 1e4;
     return Math.max(1, Math.round(fitted * odds));
-  }
-  function growthMultOf(row, model) {
-    var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    return 1 + (growth / 100) * model.growth_weight;
-  }
-  function maturityOf(row, model) {
-    var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
-    return model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   }
 
   function el(tag, attrs) {
@@ -181,14 +175,11 @@
     var g = farmGas(row);
     var expected = row.implied_value_usd * state.dropShare * (state.deposit / Math.max(row.tvl_usd, 1));
     var net = expected - g.gas;
-    return { verdict: expected >= 3 * g.gas ? 'farm' : expected > g.gas ? 'thin' : 'skip', gas: g.gas, hours: g.hours, expected: expected, net: net, netPerHour: net / g.hours };
+    return { verdict: expected >= 3 * g.gas ? 'farm' : expected > g.gas ? 'thin' : 'skip', gas: g.gas, hours: g.hours, hold: g.hold, expected: expected, net: net, netPerHour: net / g.hours };
   }
   function verdictLabel(v) { return v === 'farm' ? 'Farm' : v === 'thin' ? 'Thin' : 'Skip'; }
-
-  function offsetFor(category) {
-    var found = null;
-    (DATA.value_fit.categories || []).forEach(function (c) { if (c.category === category) found = c; });
-    return found;
+  function breakevenOf(r) {
+    return 100 * verdictOf(r).gas * Math.max(r.tvl_usd, 1) / (r.implied_value_usd * state.deposit);
   }
 
   function readHash() {
@@ -241,6 +232,7 @@
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
       else if (key === 'odds') { av = a.odds_2y; bv = b.odds_2y; }
       else if (key === 'fitted') { av = a.fitted_value_usd; bv = b.fitted_value_usd; }
+      else if (key === 'breakeven') { av = breakevenOf(a); bv = breakevenOf(b); }
       else if (key === 'verdict') { av = vrank[verdictOf(a).verdict]; bv = vrank[verdictOf(b).verdict]; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
@@ -265,7 +257,7 @@
     var o = DATA.odds_fit;
     return el('div', { class: 'proof' },
       el('b', { text: 'Check it yourself: ' }),
-      el('span', { text: 'watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' · ' + DATA.board_size + ' rows, every one recomputed in-page · value LOO ×' + v.loo_median_miss_x + ' vs flat ×' + v.flat_median_miss_x + ' · WF ×' + v.wf_median_miss_x + ' vs flat ×' + v.wf_flat_median_miss_x + ' · odds Brier ' + o.brier + ' vs base ' + o.brier_base + ' · noise rejected · no names hardcoded' })
+      el('span', { text: 'watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' · ' + DATA.board_size + ' rows, every one recomputed in-page · odds holdout Brier ' + o.holdout_brier + ' vs base ' + o.holdout_base + ' · odds WF ' + o.wf_brier + ' vs base ' + o.wf_base + ' · value LOO ×' + v.loo_median_miss_x + ' vs flat ×' + v.flat_median_miss_x + ' · WF ×' + v.wf_median_miss_x + ' vs flat ×' + v.wf_flat_median_miss_x + ' · noise rejected · no names hardcoded' })
     );
   }
 
@@ -297,10 +289,31 @@
         el('div', { class: 'fact' }, el('span', { text: 'Total expected value' }), el('b', { text: fmtUsd(DATA.total_implied_usd) })),
         el('div', { class: 'fact' }, el('span', { text: 'Top protocol' }), el('b', { text: DATA.rows.length ? DATA.rows[0].name : 'n/a' })),
         el('div', { class: 'fact' }, el('span', { text: 'Value fit, blind-tested' }), el('b', { text: 'LOO ×' + DATA.value_fit.loo_median_miss_x + ' · WF ×' + DATA.value_fit.wf_median_miss_x + ' (flat ×' + DATA.value_fit.flat_median_miss_x + ' / ×' + DATA.value_fit.wf_flat_median_miss_x + ')' })),
+        el('div', { class: 'fact' }, el('span', { text: 'P25–P75 band covers' }), el('b', { text: DATA.value_fit.range_coverage_covered + ' of ' + DATA.value_fit.range_coverage_n + ' comps' })),
         el('div', { class: 'fact' }, el('span', { text: 'Farm verdicts' }), el('b', { text: DATA.verdict_counts.farm + ' farm · ' + DATA.verdict_counts.thin + ' thin · ' + DATA.verdict_counts.skip + ' skip' }))
       ),
       ledger
     );
+  }
+
+  function csvCell(s) {
+    s = String(s);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function exportCsv() {
+    var list = sortedRows(filteredRows());
+    var lines = ['rank,name,category,chains,TVL,7d,age,odds,expected,lo,hi,fitted,verdict,net/h,break-even %'];
+    list.forEach(function (r) {
+      var v = verdictOf(r);
+      var be = breakevenOf(r);
+      lines.push([r.rank, csvCell(r.name), csvCell(r.category || 'Other'), csvCell((r.chains || []).join('; ')), r.tvl_usd, r.change_7d === null ? '' : r.change_7d, r.age_days === null ? '' : r.age_days, r.odds_2y, r.implied_value_usd, r.ev_lo_usd, r.ev_hi_usd, r.fitted_value_usd, v.verdict, Math.round(v.netPerHour * 100) / 100, be > 100 ? '>100%' : be.toFixed(1) + '%'].join(','));
+    });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+    a.download = 'token-radar-board.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   function controls() {
@@ -363,7 +376,8 @@
         el('label', null, 'Drop share ', drop, dropOut),
         el('span', { class: 'sub', text: 'The deposit and the drop share re-price every verdict below.' })
       ),
-      el('span', { class: 'count', text: state.tab === 'board' ? filteredRows().length + ' rows shown' : state.tab === 'live' ? DATA.live.length + ' live-token protocols' : 'How the ranking is built' })
+      el('span', { class: 'count', text: state.tab === 'board' ? filteredRows().length + ' rows shown' : state.tab === 'live' ? DATA.live.length + ' live-token protocols' : 'How the ranking is built' }),
+      el('button', { class: 'button', type: 'button', text: 'Download CSV', onclick: exportCsv })
     );
   }
 
@@ -380,6 +394,7 @@
     var growth = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
     var growthClass = r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg';
     var v = verdictOf(r);
+    var be = breakevenOf(r);
     return [
       el('td', { class: 'num', text: String(r.rank) }),
       el('td', null, el('div', { class: 'name' },
@@ -401,7 +416,8 @@
       el('td', null, el('div', { class: 'numcol' },
         el('span', { class: 'verdict ' + v.verdict, text: verdictLabel(v.verdict) }),
         el('span', { class: 'sub', text: fmtSigned(v.netPerHour, '/h') })
-      ))
+      )),
+      el('td', { class: 'num', text: be > 100 ? '>100%' : be.toFixed(1) + '%' })
     ];
   }
 
@@ -435,7 +451,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest expected value first. Expected is the value if it launches times the odds it does, with the middle half of the range under it. Select a row for its model, odds and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest expected value first. Expected is the value if it launches times the odds it does, with the middle half of the range under it. Break-even % is the drop share at which the farm breaks even. Select a row for its model, odds and farm plan.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -445,7 +461,8 @@
             sortHeader('odds', 'Odds 2y'),
             sortHeader('implied', 'Expected value'),
             sortHeader('fitted', 'If it launches'),
-            sortHeader('verdict', 'Farm verdict')
+            sortHeader('verdict', 'Farm verdict'),
+            sortHeader('breakeven', 'Break-even %')
           )),
           tbody
         )
@@ -482,8 +499,17 @@
   }
 
   function sandboxTop() {
-    var m = Object.assign({}, DATA.model, { growth_weight: state.sbGrowth, maturity_range: state.sbMaturity, maturity_floor: 1 - state.sbMaturity });
-    var scored = DATA.rows.map(function (r) { return { row: r, value: expectedOf(r, m) }; });
+    var xs = DATA.value_fit.scatter_x, ys = DATA.value_fit.scatter_y;
+    var mx = 0, my = 0, sxy = 0, sxx = 0, i;
+    for (i = 0; i < xs.length; i++) { mx += xs[i]; my += ys[i]; }
+    mx /= xs.length; my /= ys.length;
+    for (i = 0; i < xs.length; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) * (xs[i] - mx); }
+    var b = state.sbShrink * (sxx === 0 ? 0 : sxy / sxx);
+    var a = my - b * mx;
+    var scored = DATA.rows.map(function (r) {
+      var fitted = Math.max(1, Math.round(Math.pow(10, a + b * Math.log10(Math.max(r.tvl_usd, 1)))));
+      return { row: r, value: Math.max(1, Math.round(fitted * r.odds_2y)) };
+    });
     scored.sort(function (a, b) { return b.value - a.value; });
     var body = el('tbody');
     scored.slice(0, 10).forEach(function (s, i) {
@@ -502,18 +528,50 @@
     );
   }
 
+  function ablTable(title, head2, head3, list, fmt) {
+    var b = el('tbody');
+    list.forEach(function (a) {
+      b.appendChild(el('tr', null, el('td', null, el('b', { text: a.variant })), el('td', { class: 'num', text: fmt(a, 0) }), el('td', { class: 'num', text: fmt(a, 1) })));
+    });
+    return el('div', null,
+      el('h3', { text: title }),
+      el('div', { class: 'table-wrap' }, el('table', null,
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Variant' }), el('th', { scope: 'col', text: head2 }), el('th', { scope: 'col', text: head3 }))),
+        b
+      ))
+    );
+  }
+
+  function scatterSvg() {
+    var vf = DATA.value_fit;
+    var xs = vf.scatter_x, ys = vf.scatter_y;
+    var W = 560, H = 280, P = 30, i;
+    var x0 = xs[0], x1 = xs[0], y0 = ys[0], y1 = ys[0];
+    for (i = 1; i < xs.length; i++) { if (xs[i] < x0) x0 = xs[i]; if (xs[i] > x1) x1 = xs[i]; if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; }
+    function X(v) { return P + (v - x0) / (x1 - x0) * (W - 2 * P); }
+    function Y(v) { return H - P - (v - y0) / (y1 - y0) * (H - 2 * P); }
+    var pts = '';
+    for (i = 0; i < xs.length; i++) pts += '<circle cx="' + X(xs[i]).toFixed(1) + '" cy="' + Y(ys[i]).toFixed(1) + '" r="3" fill="#f0a832"/>';
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Scatter of 66 live comparables with the fitted curve"><line x1="' + X(x0).toFixed(1) + '" y1="' + Y(vf.intercept + vf.slope * x0).toFixed(1) + '" x2="' + X(x1).toFixed(1) + '" y2="' + Y(vf.intercept + vf.slope * x1).toFixed(1) + '" stroke="#35c08d" stroke-width="2"/>' + pts + '</svg>';
+    return el('div', { class: 'scatter', html: svg });
+  }
+
   function methodPanel() {
     var m = DATA.model;
     var vf = DATA.value_fit;
     var of = DATA.odds_fit;
     var valBody = el('tbody');
     [
-      ['Value fit, leave-one-out (66 comps)', 'median miss ×' + vf.loo_median_miss_x, 'flat multiple ×' + vf.flat_median_miss_x, 'the curve beats the flat multiple blind, by 1.6x'],
-      ['Value fit, walk-forward (' + vf.wf_train_n + ' train, ' + vf.wf_test_n + ' test)', 'median miss ×' + vf.wf_median_miss_x, 'flat multiple ×' + vf.wf_flat_median_miss_x, 'beats the flat multiple on the newest listings too'],
+      ['Value fit, leave-one-out (66 comps)', 'median miss ×' + vf.loo_median_miss_x, 'flat multiple ×' + vf.flat_median_miss_x, 'beats the flat multiple blind, by 1.6x'],
+      ['Value fit, walk-forward (' + vf.wf_train_n + ' train, ' + vf.wf_test_n + ' test)', 'median miss ×' + vf.wf_median_miss_x, 'flat multiple ×' + vf.wf_flat_median_miss_x, 'beats the flat multiple on new listings too'],
+      ['Value range, P25–P75 band (' + vf.range_coverage_n + ' comps)', vf.range_coverage_covered + ' of ' + vf.range_coverage_n + ' inside the band', 'the band from the LOO residuals', 'about half the comps land inside, as a middle-half band should'],
+      ['Value fit, placebo (' + vf.placebo_draws + ' shuffles)', vf.placebo_beats + ' of ' + vf.placebo_draws + ' beat the real fit', 'shuffled market caps', '4% beating it still says the curve is unlikely to be luck'],
       ['Launch odds, whole snapshot (' + of.n + ')', 'Brier ' + of.brier, 'base rate ' + of.brier_base, 'beats guessing the base rate'],
-      ['Launch odds, 80/20 holdout (' + of.holdout_n + ' held out)', 'Brier ' + of.holdout_brier, 'base rate ' + of.holdout_base, 'out-of-sample check against the base rate'],
-      ['Launch odds, walk-forward (' + of.wf_train_n + ' train, ' + of.wf_test_n + ' test)', 'Brier ' + of.wf_brier, 'base rate ' + of.wf_base, 'walk-forward check against the base rate'],
-      ['Noise control', 'value fit +' + vf.noise_coef + ' (SE ' + vf.noise_se + '); odds fit ' + of.noise_coef + ', Brier ' + of.noise_brier, 'a hash-of-slug column', 'no signal in either fit']
+      ['Launch odds, 80/20 holdout (' + of.holdout_n + ' held out)', 'Brier ' + of.holdout_brier, 'base rate ' + of.holdout_base, 'out-of-sample check'],
+      ['Launch odds, walk-forward (' + of.wf_train_n + ' train, ' + of.wf_test_n + ' test)', 'Brier ' + of.wf_brier, 'base rate ' + of.wf_base, 'walk-forward check'],
+      ['Launch odds, walk-forward 2025-01-01 (' + of.wf2_train_n + ' train, ' + of.wf2_test_n + ' test)', 'Brier ' + of.wf2_brier, 'base rate ' + of.wf2_base, 'second walk-forward check'],
+      ['Launch odds, placebo (' + of.placebo_draws + ' shuffles)', of.placebo_beats + ' of ' + of.placebo_draws + ' beat the real fit', 'shuffled launch labels', 'no shuffled fit beats the real one'],
+      ['Noise control', 'value fit +' + vf.noise_coef + ' (SE ' + vf.noise_se + '); odds noise Brier ' + of.noise_brier + ' vs ' + of.brier, 'a hash-of-slug column', 'no signal in either fit']
     ].forEach(function (row) {
       valBody.appendChild(el('tr', null,
         el('td', null, el('b', { text: row[0] })),
@@ -530,22 +588,19 @@
         el('td', null, el('span', { class: 'sub', text: l.note }))
       ));
     });
-    var gw = el('input', { type: 'range', min: '0', max: '0.8', step: '0.05', value: String(state.sbGrowth), 'aria-label': 'Growth weight' });
-    var mr = el('input', { type: 'range', min: '0', max: '0.6', step: '0.05', value: String(state.sbMaturity), 'aria-label': 'Maturity range' });
-    var gwOut = el('output', { text: state.sbGrowth.toFixed(2) });
-    var mrOut = el('output', { text: state.sbMaturity.toFixed(2) });
-    gw.addEventListener('input', function () { state.sbGrowth = Number(gw.value); state.sbOn = true; render(); });
-    mr.addEventListener('input', function () { state.sbMaturity = Number(mr.value); state.sbOn = true; render(); });
-    var reset = el('button', { class: 'button', type: 'button', text: 'Reset sandbox', onclick: function () { state.sbGrowth = DATA.model.growth_weight; state.sbMaturity = DATA.model.maturity_range; state.sbOn = false; render(); } });
+    var sb = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(state.sbShrink), 'aria-label': 'Slope shrink' });
+    var sbOut = el('output', { text: state.sbShrink.toFixed(2) });
+    sb.addEventListener('input', function () { state.sbShrink = Number(sb.value); state.sbOn = true; render(); });
+    var reset = el('button', { class: 'button', type: 'button', text: 'Reset sandbox', onclick: function () { state.sbShrink = DATA.model.slope_shrink; state.sbOn = false; render(); } });
     var section = el('section', { class: 'panel model' },
       el('h2', { text: 'How expected value is computed' }),
-      el('p', { class: 'sub', text: 'Every row is scored by two fits of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'Every row is scored by two fits of the snapshot figures. No name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'fitted = round( 10 ^ (' + vf.intercept + ' + ' + vf.slope + ' x log10(tvl_usd)) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + min(chains - 1, ' + m.breadth_max + ') x ' + m.breadth_step + ') )\n' +
-        'odds = sigmoid(' + of.intercept + ' + ' + of.coefs[0] + ' x z(log10 TVL) + ' + of.coefs[1] + ' x z(age in years) ' + (of.coefs[2] >= 0 ? '+ ' : '') + of.coefs[2] + ' x z(7d growth) + ' + of.coefs[3] + ' x z(log chains))\n' +
+        'fitted = round(10 ^ (' + vf.intercept + ' + ' + vf.slope + ' x log10(tvl_usd)))\n' +
+        'odds = sigmoid(' + of.intercept + ' + ' + of.coefs[0] + ' x z(log10 TVL) + ' + of.coefs[1] + ' x z(age in years) ' + (of.coefs[2] >= 0 ? '+ ' : '') + of.coefs[2] + ' x z(7d growth) + ' + of.coefs[3] + ' x z(log chains) + ' + of.coefs[4] + ' x z(category launch rate))\n' +
         'expected = round(fitted x odds) · range = fitted x 10 ^ [' + vf.loo_q25_log + ', ' + vf.loo_q75_log + '] x odds'
       ),
-      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The slope is shrunk by half toward zero: the full-fit slope does not transfer across listing cohorts (the walk-forward cohort’s own slope is negative), so shrinkage keeps the curve from extrapolating in the wrong direction. No per-category offsets: they hurt held-out accuracy, so every category takes the pooled curve alone. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth and chain count. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The fitted value is the curve at the protocol’s TVL, nothing else: growth, maturity and breadth multipliers were tried and dropped, they hurt held-out accuracy. The slope is shrunk by half toward zero: the full-fit slope does not transfer across listing cohorts, so shrinkage keeps the curve from extrapolating the wrong way. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth, chain count, and its category’s shrunk launch rate (m=' + of.cat_shrink_m + '), each category’s rate pulled toward the global rate. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       el('h3', { text: 'Held-out validation' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
@@ -553,10 +608,13 @@
           valBody
         )
       ),
+      ablTable('Value ablation', 'LOO median miss', 'WF median miss', vf.ablation, function (a, i) { return '×' + (i === 0 ? a.loo_median_miss_x : a.wf_median_miss_x); }),
+      ablTable('Odds ablation', 'Holdout Brier', 'WF Brier', of.ablation, function (a, i) { return String(i === 0 ? a.holdout_brier : a.wf_brier); }),
       el('h3', { text: 'Why the slope is shrunk: ' + vf.comp_count + ' live comparables' }),
-      el('p', { class: 'sub', text: 'The full-fit slope is 0.318, but the walk-forward test cohort’s own slope is negative, so the full slope extrapolates in the wrong direction on new listings. Shrinking it by half (to ' + vf.slope + ', re-centred through the means) is the leave-one-out best on the tested grid, and every shrink factor from 0.25 to 0.6 beats the flat multiple on both held-out checks. Per-category offsets were tested the same way and dropped: they hurt held-out accuracy.' }),
+      el('p', { class: 'sub', text: 'The full-fit slope is 0.318, but the walk-forward test cohort’s own slope is negative, so the full slope extrapolates the wrong way on new listings. Shrinking it by half (to ' + vf.slope + ', re-centred through the means) is the leave-one-out best on the tested grid. Per-category offsets were tested the same way and dropped: they hurt held-out accuracy.' }),
+      scatterSvg(),
       el('h3', { text: 'Farm verdicts: costs that add up' }),
-      el('p', { class: 'sub', text: 'Gas is the first transaction ($3) plus the setup ($1 on a cheap chain, $8 elsewhere), one weekly action a week of the hold ($1 / $5), and the claim ($1 / $5). The expected airdrop is the expected value times the drop share (' + Math.round(DATA.farm_drop_share * 100) + '%) times your pro-rata slice (deposit ÷ TVL). Farm means the expected return covers the gas three times over, Thin means it covers it once, Skip means it does not. The slice is a floor: real drops pay by activity, not by capital alone, so a reader who does every weekly action typically earns more than the slice. Move the deposit and drop-share sliders above and every verdict re-prices.' }),
+      el('p', { class: 'sub', text: 'Gas is the first transaction ($3) plus the setup ($1 on a cheap chain, $8 elsewhere), one weekly action a week of the hold ($1 / $5), and the claim ($1 / $5). The expected airdrop is the expected value times the drop share (' + Math.round(DATA.farm_drop_share * 100) + '%) times your pro-rata slice (deposit ÷ TVL). Farm means the expected return covers the gas three times over, Thin means it covers it once, Skip means it does not. The slice is a floor: real drops pay by activity, not by capital alone. Move the deposit and drop-share sliders above and every verdict re-prices.' }),
       el('h3', { text: 'The whole snapshot, accounted for: ' + DATA.ledger_total + ' protocols' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
@@ -565,16 +623,15 @@
         )
       ),
       el('div', { class: 'sandbox' },
-        el('h3', { text: 'Model sandbox: move a weight, watch the top 10 move' }),
-        state.sbOn ? el('div', { class: 'banner', text: 'Sandbox on: these values use your weights, not the board’s. Reset to return to the published model.' }) : null,
+        el('h3', { text: 'Model sandbox: move the shrink, watch the top 10 move' }),
+        state.sbOn ? el('div', { class: 'banner', text: 'Sandbox on: these values use your shrink, not the board’s.' }) : null,
         el('div', { class: 'row' },
-          el('label', null, 'Growth weight (board: ' + DATA.model.growth_weight + ')', gw, gwOut),
-          el('label', null, 'Maturity range (board: ' + DATA.model.maturity_range + ')', mr, mrOut),
+          el('label', null, 'Slope shrink (board: ' + DATA.model.slope_shrink + ')', sb, sbOut),
           reset
         ),
         sandboxTop()
       ),
-      el('p', { class: 'sub', text: 'Left out on purpose: exchanges, bridges, liquid staking and restaking, wrapped or staked products, and versioned names, by the same rule that drew the watchlist. A protocol records no token in DefiLlama; that is not proof it has none. Expected value is this entry’s own claim, never a prediction of a launch date or a price.' })
+      el('p', { class: 'sub', text: 'Left out on purpose: exchanges, bridges, liquid staking and restaking, wrapped or staked products, and versioned names. A protocol records no token in DefiLlama; that is not proof it has none. Expected value is this entry’s own claim, never a prediction of a launch date or a price.' })
     );
     return section;
   }
@@ -589,7 +646,6 @@
     writeHash();
     dialog.textContent = '';
     var steps = farmSteps(row, state.deposit);
-    var cal = offsetFor(row.category || 'Other');
     var recomputed = expectedOf(row, DATA.model);
     var fitted = fittedOf(row, DATA.model);
     var v = verdictOf(row);
@@ -611,9 +667,9 @@
         el('div', null, el('span', { text: 'Middle-half range' }), el('b', { class: 'num', text: fmtUsd(row.ev_lo_usd) + ' – ' + fmtUsd(row.ev_hi_usd) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
-        el('div', null, el('span', { text: 'Category offset (' + (row.category || 'Other') + ')' }), el('b', { class: 'num', text: (row.category_offset >= 0 ? '+' : '') + row.category_offset.toFixed(3) }))
+        el('div', null, el('span', { text: 'Category launch rate (' + (row.category || 'Other') + ')' }), el('b', { class: 'num', text: Math.round(row.category_rate * 100) + '%' }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' The fitted value recomputes as ' + fmtUsd(fitted) + '. ' + (cal && cal.n > 0 ? 'Its category has ' + cal.n + ' live comps at the floor, median residual ' + (cal.median_residual >= 0 ? '+' : '') + cal.median_residual.toFixed(3) + (cal.examples && cal.examples.length ? ' (for example ' + cal.examples.join(', ') + ')' : '') + '.' : 'Its category has no live comp at the floor, so it takes the pooled curve alone.') + ' This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' The fitted value recomputes as ' + fmtUsd(fitted) + '. Its category’s shrunk launch rate is ' + Math.round(row.category_rate * 100) + '% (' + row.category_k + ' of ' + row.category_n + ' protocols in this category record a token); it enters the odds as the fifth feature, pulled toward the global rate (m=' + DATA.odds_fit.cat_shrink_m + '). This is an estimate, not a price.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Nearest priced peers' }),
@@ -622,7 +678,7 @@
           return el('div', null, el('span', { text: peer.name }), el('b', { class: 'num', text: fmtMult(peer.ratio) + ' mcap/TVL' }));
         })
       ),
-      el('p', { class: 'sub', text: 'The three live protocols closest by size in the same kind of business; their market-cap-to-TVL ratios are what the curve is fitted on.' })
+      el('p', { class: 'sub', text: 'The three live protocols closest by size in the same kind of business; the curve is fitted on their ratios.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm verdict: ' + verdictLabel(v.verdict) }),
@@ -634,7 +690,7 @@
         el('div', null, el('span', { text: 'Net' }), el('b', { class: 'num', text: fmtSigned(v.net) })),
         el('div', null, el('span', { text: 'Net per hour (' + v.hours.toFixed(1) + 'h)' }), el('b', { class: 'num', text: fmtSigned(v.netPerHour, '/h') }))
       ),
-      el('p', { class: 'sub', text: 'Farm means the expected return covers the gas three times over, Thin once, Skip not at all. The expected airdrop is the pro-rata slice of a ' + Math.round(state.dropShare * 100) + '% drop; doing every weekly action typically earns more than the slice.' })
+      el('p', { class: 'sub', text: 'Farm means the expected return covers the gas three times over, Thin once, Skip not at all. The expected airdrop is the pro-rata slice of a ' + Math.round(state.dropShare * 100) + '% drop. The same deposit held in cash at a 4% annual yield earns $' + (state.deposit * 0.04 * v.hold / 365).toFixed(2) + ' over the ' + v.hold + '-day hold.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
