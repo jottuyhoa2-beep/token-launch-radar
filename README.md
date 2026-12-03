@@ -30,7 +30,7 @@ byte-identical to v4. What changed is the presentation:
   table, with the note that bridge and version records carrying a parent
   token's full market cap inflate the misses. Bytes were reclaimed by
   trimming Method prose, not by cutting evidence; the dossier text is
-  64,237 bytes against the 65,536 cap.
+  65,361 bytes against the 65,536 cap.
 - **Board density fix.** The v3/v4 board screenshot showed about one table
   row: the lede and controls filled the 1440x900 viewport. v5 compacts
   the board view for real: a smaller header, a one-line proof strip, the
@@ -40,6 +40,14 @@ byte-identical to v4. What changed is the presentation:
   duplicated elements were removed to make room: the Top-5 chart (the
   table's own top 5) and the lede paragraph (the footer says the same).
   The screenshot matches the live page; nothing is staged.
+- **Search and sliders keep focus.** The search box used to lose focus
+  after the first keystroke and the deposit/drop sliders after the first
+  step, because every input rebuilt the whole page. The page now restores
+  focus (and the caret) after each rebuild, and the sliders update their
+  label live and re-price the board when released, so typing "bit" filters
+  to 25 rows and five arrow-key steps move the deposit $1,000 to $1,250.
+  Bytes were reclaimed by trimming Method prose, not by cutting evidence;
+  the dossier text is 65,361 bytes against the 65,536 cap.
 
 ## What it does
 

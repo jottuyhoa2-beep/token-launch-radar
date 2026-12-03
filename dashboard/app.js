@@ -345,12 +345,14 @@
     function tabBtn(key, label) {
       return el('button', { type: 'button', 'aria-pressed': state.tab === key ? 'true' : 'false', text: label, onclick: function () { state.tab = key; state.page = 1; writeHash(); render(); } });
     }
-    var dep = el('input', { type: 'range', min: '50', max: '5000', step: '50', value: String(state.deposit), 'aria-label': 'Deposit in dollars' });
+    var dep = el('input', { type: 'range', id: 'deposit', min: '50', max: '5000', step: '50', value: String(state.deposit), 'aria-label': 'Deposit in dollars' });
     var depOut = el('output', { text: '$' + state.deposit.toLocaleString('en-US') });
-    dep.addEventListener('input', function () { state.deposit = Number(dep.value); render(); });
-    var drop = el('input', { type: 'range', min: '1', max: '10', step: '1', value: String(Math.round(state.dropShare * 100)), 'aria-label': 'Drop share in percent' });
+    dep.addEventListener('input', function () { state.deposit = Number(dep.value); depOut.textContent = '$' + state.deposit.toLocaleString('en-US'); });
+    dep.addEventListener('change', function () { render(); });
+    var drop = el('input', { type: 'range', id: 'dropshare', min: '1', max: '10', step: '1', value: String(Math.round(state.dropShare * 100)), 'aria-label': 'Drop share in percent' });
     var dropOut = el('output', { text: Math.round(state.dropShare * 100) + '%' });
-    drop.addEventListener('input', function () { state.dropShare = Number(drop.value) / 100; render(); });
+    drop.addEventListener('input', function () { state.dropShare = Number(drop.value) / 100; dropOut.textContent = Math.round(state.dropShare * 100) + '%'; });
+    drop.addEventListener('change', function () { render(); });
     // v5: the filters sit behind a toggle so the table, not the filter rows,
     // fills the first viewport; the toggle names how many filters are active,
     // so a filtered view (e.g. #verdict=farm) still says so with them shut.
@@ -591,9 +593,10 @@
         el('td', null, el('span', { class: 'sub', text: l.note }))
       ));
     });
-    var sb = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(state.sbShrink), 'aria-label': 'Slope shrink' });
+    var sb = el('input', { type: 'range', id: 'sbshrink', min: '0', max: '1', step: '0.05', value: String(state.sbShrink), 'aria-label': 'Slope shrink' });
     var sbOut = el('output', { text: state.sbShrink.toFixed(2) });
-    sb.addEventListener('input', function () { state.sbShrink = Number(sb.value); state.sbOn = true; render(); });
+    sb.addEventListener('input', function () { state.sbShrink = Number(sb.value); state.sbOn = true; sbOut.textContent = state.sbShrink.toFixed(2); });
+    sb.addEventListener('change', function () { render(); });
     var reset = el('button', { class: 'button', type: 'button', text: 'Reset sandbox', onclick: function () { state.sbShrink = DATA.model.slope_shrink; state.sbOn = false; render(); } });
     var section = el('section', { class: 'panel model' },
       el('h2', { text: 'How expected value is computed' }),
@@ -728,6 +731,15 @@
   }
 
   function render() {
+    // Keep keyboard focus: render() rebuilds the whole shell, which would
+    // otherwise drop focus (and the caret) after every keystroke in the
+    // search box or arrow-key step on a slider.
+    var ae = document.activeElement;
+    var aid = ae && ae.id ? ae.id : null;
+    var sel = null;
+    if (ae && ae.tagName === 'INPUT' && ae.type !== 'range' && ae.type !== 'checkbox' && typeof ae.selectionStart === 'number') {
+      try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) { sel = null; }
+    }
     app.textContent = '';
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
@@ -740,6 +752,13 @@
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
     if (state.selected) openDetail(state.selected);
+    if (aid && !dialog.open) {
+      var n = document.getElementById(aid);
+      if (n) {
+        n.focus();
+        if (sel && n.setSelectionRange) { try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
+      }
+    }
   }
 
   readHash();
