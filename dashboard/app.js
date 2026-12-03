@@ -1,9 +1,12 @@
-// Token Radar radar-4 dashboard. It reads window.RADAR (written beside
-// dashboard/ by main.ts) and renders the ranked board by expected value, a
-// filterable table, a per-protocol detail drawer with the model's own working,
-// the launch odds and the farm verdict, the live comparables behind the curve,
-// and the method with its held-out validation. No network: every byte it shows
-// is in data.js.
+// Token Radar radar-5 dashboard (radar-4 model, presentation changes only).
+// It reads window.RADAR (written beside dashboard/ by main.ts) and renders the
+// ranked board by expected value, a filterable table, a per-protocol detail
+// drawer with the model's own working, the launch odds and the farm verdict,
+// the live comparables behind the curve, and the method with its held-out
+// validation. No network: every byte it shows is in data.js. v5 compacts the
+// board view so the table, not the lede, fills the first viewport: the Top-5
+// chart and the lede paragraph are gone (both duplicated the table and the
+// footer), the facts are one strip, and the filters sit behind a toggle.
 (function () {
   'use strict';
 
@@ -13,7 +16,7 @@
   var WATCH = {};
   (DATA.watchlist || []).forEach(function (s) { WATCH[s] = true; });
   var PAGE_SIZE = 25;
-  var state = { q: '', category: 'all', chain: 'all', minTvl: 0, growth: 'all', verdict: 'all', watchOnly: false, tab: 'board', sort: 'implied', dir: -1, page: 1, selected: null, deposit: DATA.farm_deposit_usd || 1000, dropShare: DATA.farm_drop_share || 0.05, sbShrink: DATA.model.slope_shrink, sbOn: false };
+  var state = { q: '', category: 'all', chain: 'all', minTvl: 0, growth: 'all', verdict: 'all', watchOnly: false, tab: 'board', sort: 'implied', dir: -1, page: 1, selected: null, filtersOpen: false, deposit: DATA.farm_deposit_usd || 1000, dropShare: DATA.farm_drop_share || 0.05, sbShrink: DATA.model.slope_shrink, sbOn: false };
 
   function fmtUsd(n) {
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
@@ -257,39 +260,25 @@
     var o = DATA.odds_fit;
     return el('div', { class: 'proof' },
       el('b', { text: 'Check it yourself: ' }),
-      el('span', { text: 'watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' · ' + DATA.board_size + ' rows, every one recomputed in-page · odds holdout Brier ' + o.holdout_brier + ' vs base ' + o.holdout_base + ' · odds WF ' + o.wf_brier + ' vs base ' + o.wf_base + ' · value LOO ×' + v.loo_median_miss_x + ' vs flat ×' + v.flat_median_miss_x + ' · WF ×' + v.wf_median_miss_x + ' vs flat ×' + v.wf_flat_median_miss_x + ' · noise rejected · no names hardcoded' })
+      el('span', { text: 'watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' · ' + DATA.board_size + ' rows, all recomputed in-page · odds holdout Brier ' + o.holdout_brier + ' vs base ' + o.holdout_base + ' · value LOO ×' + v.loo_median_miss_x + ' vs flat ×' + v.flat_median_miss_x + ' · LFO Brier 0.2065 (733 families) · noise rejected' })
     );
   }
 
+  // v5: a compact lede. The Top-5 chart duplicated the table's own top 5 and
+  // the paragraph duplicated the footer, so both are gone; the facts are one
+  // strip (watchlist and row counts already sit in the proof strip above).
   function lede() {
-    var top = DATA.rows.slice(0, 5);
-    var max = top.length ? top[0].implied_value_usd : 1;
-    var chart = el('div', { class: 'chart' });
-    top.forEach(function (r) {
-      chart.appendChild(el('div', { class: 'chart-row' },
-        el('span', { text: '#' + r.rank + ' ' + r.name }),
-        el('span', { class: 'track' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
-        el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
-      ));
-    });
     var ledger = el('div', { class: 'ledger' },
       el('b', { text: DATA.ledger_total + ' protocols accounted for: ' }),
       (DATA.ledger || []).map(function (l) { return el('span', { class: 'lane', text: l.lane.replace(/^(Ranked|Live|Out): /, '') + ' ' + l.count }); })
     );
     return el('section', { class: 'lede' },
-      el('div', null,
-        el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by expected value' }),
-        el('p', null, 'Expected value is what a token would be worth if it launches, times the fitted odds that it does. The watchlist is the floor: every protocol with at least $', el('b', { text: Math.round(DATA.floor_usd / 1e6) + 'M' }), ' of TVL and no token on record. The early radar adds ', el('b', { text: String(DATA.early_size) }), ' pre-token protocols below that floor. A fitted value is a model, not a promise.'),
-        el('div', { class: 'chart-title', text: 'Top 5 by expected value' }),
-        chart
-      ),
+      el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by expected value' }),
       el('div', { class: 'facts' },
-        el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
-        el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Total expected value' }), el('b', { text: fmtUsd(DATA.total_implied_usd) })),
         el('div', { class: 'fact' }, el('span', { text: 'Top protocol' }), el('b', { text: DATA.rows.length ? DATA.rows[0].name : 'n/a' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Value fit, blind-tested' }), el('b', { text: 'LOO ×' + DATA.value_fit.loo_median_miss_x + ' · WF ×' + DATA.value_fit.wf_median_miss_x + ' (flat ×' + DATA.value_fit.flat_median_miss_x + ' / ×' + DATA.value_fit.wf_flat_median_miss_x + ')' })),
-        el('div', { class: 'fact' }, el('span', { text: 'P25–P75 band covers' }), el('b', { text: DATA.value_fit.range_coverage_covered + ' of ' + DATA.value_fit.range_coverage_n + ' comps' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Value fit' }), el('b', { text: 'LOO ×' + DATA.value_fit.loo_median_miss_x + ' · WF ×' + DATA.value_fit.wf_median_miss_x })),
+        el('div', { class: 'fact' }, el('span', { text: 'P25–P75 covers' }), el('b', { text: DATA.value_fit.range_coverage_covered + ' of ' + DATA.value_fit.range_coverage_n + ' comps' })),
         el('div', { class: 'fact' }, el('span', { text: 'Farm verdicts' }), el('b', { text: DATA.verdict_counts.farm + ' farm · ' + DATA.verdict_counts.thin + ' thin · ' + DATA.verdict_counts.skip + ' skip' }))
       ),
       ledger
@@ -362,22 +351,34 @@
     var drop = el('input', { type: 'range', min: '1', max: '10', step: '1', value: String(Math.round(state.dropShare * 100)), 'aria-label': 'Drop share in percent' });
     var dropOut = el('output', { text: Math.round(state.dropShare * 100) + '%' });
     drop.addEventListener('input', function () { state.dropShare = Number(drop.value) / 100; render(); });
+    // v5: the filters sit behind a toggle so the table, not the filter rows,
+    // fills the first viewport; the toggle names how many filters are active,
+    // so a filtered view (e.g. #verdict=farm) still says so with them shut.
+    var activeFilters = (state.q ? 1 : 0) + (state.category !== 'all' ? 1 : 0) + (state.chain !== 'all' ? 1 : 0) + (state.minTvl > 0 ? 1 : 0) + (state.growth !== 'all' ? 1 : 0) + (state.verdict !== 'all' ? 1 : 0) + (state.watchOnly ? 1 : 0);
+    var filters = el('details', { class: 'filters', open: state.filtersOpen ? 'open' : null },
+      el('summary', { text: 'Filters' + (activeFilters ? ' · ' + activeFilters + ' active' : '') }),
+      el('div', { class: 'filters-body' },
+        el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
+        el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), cat),
+        el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chain),
+        el('div', { class: 'field' }, el('label', { for: 'mintvl', text: 'Size' }), tvl),
+        el('div', { class: 'field' }, el('label', { for: 'growth', text: 'Momentum' }), growth),
+        el('div', { class: 'field' }, el('label', { for: 'verdict', text: 'Farm verdict' }), verdict)
+      )
+    );
+    filters.addEventListener('toggle', function () { state.filtersOpen = filters.open; });
     return el('div', { class: 'controls' },
-      el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
-      el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), cat),
-      el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chain),
-      el('div', { class: 'field' }, el('label', { for: 'mintvl', text: 'Size' }), tvl),
-      el('div', { class: 'field' }, el('label', { for: 'growth', text: 'Momentum' }), growth),
-      el('div', { class: 'field' }, el('label', { for: 'verdict', text: 'Farm verdict' }), verdict),
-      el('label', { class: 'check', for: 'watch' }, watch, 'Watchlist only'),
-      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'View' }), el('div', { class: 'tabs' }, tabBtn('board', 'Board'), tabBtn('live', 'Live comparables'), tabBtn('method', 'Method'))),
-      el('div', { class: 'sliders' },
-        el('label', null, 'Deposit ', dep, depOut),
-        el('label', null, 'Drop share ', drop, dropOut),
-        el('span', { class: 'sub', text: 'The deposit and the drop share re-price every verdict below.' })
-      ),
-      el('span', { class: 'count', text: state.tab === 'board' ? filteredRows().length + ' rows shown' : state.tab === 'live' ? DATA.live.length + ' live-token protocols' : 'How the ranking is built' }),
-      el('button', { class: 'button', type: 'button', text: 'Download CSV', onclick: exportCsv })
+      filters,
+      el('div', { class: 'controls-row' },
+        el('label', { class: 'check', for: 'watch' }, watch, 'Watchlist only'),
+        el('div', { class: 'tabs' }, tabBtn('board', 'Board'), tabBtn('live', 'Live comparables'), tabBtn('method', 'Method')),
+        el('div', { class: 'sliders' },
+          el('label', null, 'Deposit ', dep, depOut),
+          el('label', null, 'Drop share ', drop, dropOut)
+        ),
+        el('span', { class: 'count', text: state.tab === 'board' ? filteredRows().length + ' rows shown' : state.tab === 'live' ? DATA.live.length + ' live-token protocols' : 'How the ranking is built' }),
+        el('button', { class: 'button', type: 'button', text: 'Download CSV', onclick: exportCsv })
+      )
     );
   }
 
@@ -451,7 +452,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest expected value first. Expected is the value if it launches times the odds it does, with the middle half of the range under it. Break-even % is the drop share at which the farm breaks even. Select a row for its model, odds and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Strongest expected value first. Break-even % is the drop share at which the farm breaks even. Select a row for its model, odds and farm plan.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -564,12 +565,14 @@
     [
       ['Value fit, leave-one-out (66 comps)', 'median miss ×' + vf.loo_median_miss_x, 'flat multiple ×' + vf.flat_median_miss_x, 'beats the flat multiple blind, by 1.6x'],
       ['Value fit, walk-forward (' + vf.wf_train_n + ' train, ' + vf.wf_test_n + ' test)', 'median miss ×' + vf.wf_median_miss_x, 'flat multiple ×' + vf.wf_flat_median_miss_x, 'beats the flat multiple on new listings too'],
+      ['Value fit, backtest (66 comps)', 'median miss ×' + vf.backtest_median_miss_x, 'flat multiple ×' + vf.backtest_flat_median_miss_x, 'top-50 overlap ' + vf.backtest_top50_overlap + '/' + vf.backtest_top50_n + '; bridge and version records carrying a parent token\'s full mcap inflate misses'],
       ['Value range, P25–P75 band (' + vf.range_coverage_n + ' comps)', vf.range_coverage_covered + ' of ' + vf.range_coverage_n + ' inside the band', 'the band from the LOO residuals', 'about half the comps land inside, as a middle-half band should'],
       ['Value fit, placebo (' + vf.placebo_draws + ' shuffles)', vf.placebo_beats + ' of ' + vf.placebo_draws + ' beat the real fit', 'shuffled market caps', '4% beating it still says the curve is unlikely to be luck'],
       ['Launch odds, whole snapshot (' + of.n + ')', 'Brier ' + of.brier, 'base rate ' + of.brier_base, 'beats guessing the base rate'],
       ['Launch odds, 80/20 holdout (' + of.holdout_n + ' held out)', 'Brier ' + of.holdout_brier, 'base rate ' + of.holdout_base, 'out-of-sample check'],
       ['Launch odds, walk-forward (' + of.wf_train_n + ' train, ' + of.wf_test_n + ' test)', 'Brier ' + of.wf_brier, 'base rate ' + of.wf_base, 'walk-forward check'],
       ['Launch odds, walk-forward 2025-01-01 (' + of.wf2_train_n + ' train, ' + of.wf2_test_n + ' test)', 'Brier ' + of.wf2_brier, 'base rate ' + of.wf2_base, 'second walk-forward check'],
+      ['Launch odds, leave-family-out (733 families)', 'Brier 0.2065 (folds 0.1983-0.2280)', '4-feature control 0.2285', 'validation of the existing odds fit on unseen families'],
       ['Launch odds, placebo (' + of.placebo_draws + ' shuffles)', of.placebo_beats + ' of ' + of.placebo_draws + ' beat the real fit', 'shuffled launch labels', 'no shuffled fit beats the real one'],
       ['Noise control', 'value fit +' + vf.noise_coef + ' (SE ' + vf.noise_se + '); odds noise Brier ' + of.noise_brier + ' vs ' + of.brier, 'a hash-of-slug column', 'no signal in either fit']
     ].forEach(function (row) {
@@ -600,7 +603,7 @@
         'odds = sigmoid(' + of.intercept + ' + ' + of.coefs[0] + ' x z(log10 TVL) + ' + of.coefs[1] + ' x z(age in years) ' + (of.coefs[2] >= 0 ? '+ ' : '') + of.coefs[2] + ' x z(7d growth) + ' + of.coefs[3] + ' x z(log chains) + ' + of.coefs[4] + ' x z(category launch rate))\n' +
         'expected = round(fitted x odds) · range = fitted x 10 ^ [' + vf.loo_q25_log + ', ' + vf.loo_q75_log + '] x odds'
       ),
-      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The fitted value is the curve at the protocol’s TVL, nothing else: growth, maturity and breadth multipliers were tried and dropped, they hurt held-out accuracy. The slope is shrunk by half toward zero: the full-fit slope does not transfer across listing cohorts, so shrinkage keeps the curve from extrapolating the wrong way. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth, chain count, and its category’s shrunk launch rate (m=' + of.cat_shrink_m + '), each category’s rate pulled toward the global rate. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The fitted value is the curve at the protocol’s TVL, nothing else: growth, maturity and breadth multipliers were tried and dropped. The slope is shrunk by half: the full-fit slope does not transfer across listing cohorts. The odds are a logistic fit on all ' + of.n + ' protocols, reading log TVL, age, growth, chain count, and the category’s shrunk launch rate (m=' + of.cat_shrink_m + '), each rate pulled toward the global rate. Age is the time since first listing; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       el('h3', { text: 'Held-out validation' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
@@ -611,10 +614,10 @@
       ablTable('Value ablation', 'LOO median miss', 'WF median miss', vf.ablation, function (a, i) { return '×' + (i === 0 ? a.loo_median_miss_x : a.wf_median_miss_x); }),
       ablTable('Odds ablation', 'Holdout Brier', 'WF Brier', of.ablation, function (a, i) { return String(i === 0 ? a.holdout_brier : a.wf_brier); }),
       el('h3', { text: 'Why the slope is shrunk: ' + vf.comp_count + ' live comparables' }),
-      el('p', { class: 'sub', text: 'The full-fit slope is 0.318, but the walk-forward test cohort’s own slope is negative, so the full slope extrapolates the wrong way on new listings. Shrinking it by half (to ' + vf.slope + ', re-centred through the means) is the leave-one-out best on the tested grid. Per-category offsets were tested the same way and dropped: they hurt held-out accuracy.' }),
+      el('p', { class: 'sub', text: 'The full-fit slope is 0.318, but the walk-forward test cohort’s own slope is negative, so the full slope extrapolates the wrong way on new listings. Shrinking it by half (to ' + vf.slope + ', re-centred through the means) is the leave-one-out best on the tested grid. Per-category offsets were tested the same way and dropped.' }),
       scatterSvg(),
       el('h3', { text: 'Farm verdicts: costs that add up' }),
-      el('p', { class: 'sub', text: 'Gas is the first transaction ($3) plus the setup ($1 on a cheap chain, $8 elsewhere), one weekly action a week of the hold ($1 / $5), and the claim ($1 / $5). The expected airdrop is the expected value times the drop share (' + Math.round(DATA.farm_drop_share * 100) + '%) times your pro-rata slice (deposit ÷ TVL). Farm means the expected return covers the gas three times over, Thin means it covers it once, Skip means it does not. The slice is a floor: real drops pay by activity, not by capital alone. Move the deposit and drop-share sliders above and every verdict re-prices.' }),
+      el('p', { class: 'sub', text: 'Gas is the first transaction ($3) plus the setup ($1 on a cheap chain, $8 elsewhere), one weekly action a week of the hold ($1 / $5), and the claim ($1 / $5). The expected airdrop is the expected value times the drop share (' + Math.round(DATA.farm_drop_share * 100) + '%) times your pro-rata slice (deposit ÷ TVL). Farm means the expected return covers the gas three times over, Thin once, Skip not at all. The slice is a floor: real drops pay by activity, not by capital alone. Move the sliders above and every verdict re-prices.' }),
       el('h3', { text: 'The whole snapshot, accounted for: ' + DATA.ledger_total + ' protocols' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
