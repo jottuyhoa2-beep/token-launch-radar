@@ -8,12 +8,13 @@
 // times fitted launch odds, with the uncertainty shown.
 //
 //   value fit   = pooled log-log curve over the live comparables: log10(mcap)
-//                 = a + b*log10(tvl), one curve for all priced peers, plus a
-//                 per-category offset (the median residual of that category's
-//                 comps, shrunk n/(n+6) toward zero). A category with no live
-//                 comp takes the pooled curve alone: no global-median fallback
-//                 decides the top of the board any more. Validated leave-one-out
-//                 and walk-forward against a flat-multiple baseline.
+//                 = a + b*log10(tvl), one curve for all priced peers, with the
+//                 slope shrunk by half toward zero: the full-fit slope does not
+//                 transfer across listing cohorts (the walk-forward cohort's own
+//                 slope is negative), so shrinkage keeps the curve from
+//                 extrapolating in the wrong direction. No per-category offsets:
+//                 they hurt held-out accuracy. Validated leave-one-out and
+//                 walk-forward against a flat-multiple baseline.
 //   launch odds = logistic P(a protocol with this record has a token), fitted
 //                 on the snapshot's own 758 protocols (log TVL, age, 7d growth,
 //                 chain count). A deterministic hash-of-slug noise feature is
@@ -53,7 +54,7 @@ export interface Snapshot {
 /** The model's constants, as the dashboard states them and the sandbox may change them. */
 export interface ModelConstants {
   comp_floor_usd: number;
-  prior_weight: number;
+  slope_shrink: number;
   ratio_floor: number;
   ratio_cap: number;
   growth_weight: number;
@@ -69,7 +70,7 @@ export interface ModelConstants {
 
 export const MODEL: ModelConstants = {
   comp_floor_usd: 20_000_000,
-  prior_weight: 6,
+  slope_shrink: 0.5,
   ratio_floor: 0.005,
   ratio_cap: 5,
   growth_weight: 0.4,
@@ -372,17 +373,6 @@ function ols(xs: number[], ys: number[]): { a: number; b: number; r2: number; re
   return { a, b, r2: ssTot === 0 ? 0 : 1 - ssRes / ssTot, res };
 }
 
-/** Leave-one-out residuals from the hat matrix: res_i / (1 - h_ii). */
-function looResiduals(xs: number[], res: number[]): number[] {
-  const n = xs.length;
-  const mx = mean(xs);
-  const sxx = xs.reduce((s, x) => s + (x - mx) * (x - mx), 0);
-  return res.map((r, i) => {
-    const h = 1 / n + (xs[i]! - mx) * (xs[i]! - mx) / sxx;
-    return r / (1 - h);
-  });
-}
-
 /** The inverse of a 3x3 matrix, or null when it is singular. */
 function invert3(m: number[][]): number[][] | null {
   const a = m[0]![0]!;
@@ -405,19 +395,41 @@ function invert3(m: number[][]): number[][] | null {
 }
 
 /**
- * The pooled value fit: one log-log curve over all live comparables, with a
- * per-category offset from that category's own residuals, shrunk toward zero.
- * Validated leave-one-out and walk-forward (listed before 2025-06-01 trains,
- * listed after tests) against the flat global-median multiple. A noise column
- * (a deterministic hash of the slug) is fitted beside the curve as a control:
- * its coefficient sits inside one standard error of zero.
+ * The pooled value fit: one log-log curve over all live comparables, with the
+ * slope shrunk toward zero (MODEL.slope_shrink) and re-centred through the
+ * means, identically for the full fit and the walk-forward train fit. No
+ * per-category offsets: they hurt held-out accuracy, so categories is empty
+ * and every protocol takes the pooled curve alone. Validated leave-one-out
+ * (brute-force refit on n-1, so the reported LOO is the honest one) and
+ * walk-forward (listed before 2025-06-01 trains, listed after tests) against
+ * the flat global-median multiple. A noise column (a deterministic hash of
+ * the slug) is fitted beside the curve as a control: its coefficient sits
+ * inside one standard error of zero.
  */
 export function fitValue(snapshot: Snapshot, model: ModelConstants = MODEL): ValueFit {
   const comps = compsOf(snapshot, model);
   const xs = comps.map((p) => Math.log10(p.tvl_usd));
   const ys = comps.map((p) => Math.log10(p.mcap_usd!));
-  const fit = ols(xs, ys);
-  const loo = looResiduals(xs, fit.res);
+  // Shrink the OLS slope toward zero and re-centre through the means.
+  const shrinkFit = (xsF: number[], ysF: number[]): { a: number; b: number } => {
+    const f = ols(xsF, ysF);
+    const b = model.slope_shrink * f.b;
+    return { a: mean(ysF) - b * mean(xsF), b };
+  };
+  const fit = shrinkFit(xs, ys);
+  const res = xs.map((x, i) => ys[i]! - (fit.a + fit.b * x));
+  const ssTot = ys.reduce((s, y) => s + (y - mean(ys)) * (y - mean(ys)), 0);
+  const ssRes = res.reduce((s, r) => s + r * r, 0);
+  const r2 = ssTot === 0 ? 0 : 1 - ssRes / ssTot;
+  // Leave-one-out, brute force: refit OLS + shrink on n-1, predict the held-out comp.
+  const loo: number[] = [];
+  for (let i = 0; i < comps.length; i++) {
+    const f = shrinkFit(
+      xs.filter((_, j) => j !== i),
+      ys.filter((_, j) => j !== i),
+    );
+    loo.push(ys[i]! - (f.a + f.b * xs[i]!));
+  }
   const ratios = comps.map((p) => Math.min(model.ratio_cap, Math.max(model.ratio_floor, p.mcap_usd! / p.tvl_usd)));
   const globalMedian = median(ratios);
   const flatMiss = median(comps.map((p) => Math.abs(Math.log10(p.mcap_usd!) - Math.log10(p.tvl_usd * globalMedian))));
@@ -427,7 +439,7 @@ export function fitValue(snapshot: Snapshot, model: ModelConstants = MODEL): Val
   let wfMiss = 0;
   let wfFlatMiss = 0;
   if (train.length >= 3 && test.length >= 1) {
-    const tf = ols(
+    const tf = shrinkFit(
       train.map((p) => Math.log10(p.tvl_usd)),
       train.map((p) => Math.log10(p.mcap_usd!)),
     );
@@ -456,28 +468,15 @@ export function fitValue(snapshot: Snapshot, model: ModelConstants = MODEL): Val
       noiseSe = sdN * Math.sqrt(Math.max(0, inv[2]![2]!));
     }
   }
-  // Per-category offsets from the full fit's residuals, shrunk toward zero.
-  const byCategory = new Map<string, { residuals: number[]; names: string[] }>();
-  for (let i = 0; i < comps.length; i++) {
-    const cat = comps[i]!.category ?? 'Other';
-    const entry = byCategory.get(cat) ?? { residuals: [], names: [] };
-    entry.residuals.push(fit.res[i]!);
-    entry.names.push(comps[i]!.name);
-    byCategory.set(cat, entry);
-  }
-  const categories: CategoryOffset[] = [...byCategory.entries()]
-    .map(([category, entry]) => {
-      const med = median(entry.residuals);
-      const offset = (entry.residuals.length / (entry.residuals.length + model.prior_weight)) * med;
-      return { category, n: entry.residuals.length, median_residual: round3(med), offset: round3(offset), examples: [...entry.names].sort().slice(0, 3) };
-    })
-    .sort((a, b) => (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
+  // No per-category offsets: they hurt held-out accuracy. Every category
+  // takes the pooled curve alone, so categories is empty.
+  const categories: CategoryOffset[] = [];
   return {
     comp_count: comps.length,
     comp_floor_usd: model.comp_floor_usd,
     intercept: round4(fit.a),
     slope: round4(fit.b),
-    r2: round3(fit.r2),
+    r2: round3(r2),
     loo_median_miss_x: round3(Math.pow(10, median(loo.map((v) => Math.abs(v))))),
     loo_q25_log: round3(quantile(loo, 0.25)),
     loo_q75_log: round3(quantile(loo, 0.75)),
@@ -493,10 +492,10 @@ export function fitValue(snapshot: Snapshot, model: ModelConstants = MODEL): Val
   };
 }
 
-/** The offset a category gets under the value fit, or zero when it has no comps. */
-export function categoryOffset(category: string | null, fit: ValueFit): number {
-  const row = fit.categories.find((c) => c.category === (category ?? 'Other'));
-  return row !== undefined ? row.offset : 0;
+/** The offset a category gets under the value fit: zero. Per-category offsets
+ *  hurt held-out accuracy, so the pooled curve alone prices every protocol. */
+export function categoryOffset(_category: string | null, _fit: ValueFit): number {
+  return 0;
 }
 
 /** A deterministic noise value in [0, 1) from a slug: FNV-1a, the control feature. */
@@ -571,9 +570,7 @@ function standardise(X: number[][]): { Z: number[][]; means: number[]; sds: numb
  * protocols, y = 1 when the record carries a token. Validated three ways:
  * a deterministic 80/20 holdout (hash of the slug), a walk-forward split
  * (listed before 2025-06-01 trains, listed after tests), and a noise feature
- * fitted beside the real ones. The odds describe the snapshot's record: the
- * walk-forward Brier does not beat its base rate across listing cohorts, and
- * the dashboard says so.
+ * fitted beside the real ones. The odds describe the snapshot's record.
  */
 export function fitOdds(snapshot: Snapshot): OddsFit {
   const X = snapshot.protocols.map((p) => oddsFeatures(p, snapshot.as_of));

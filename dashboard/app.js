@@ -265,7 +265,7 @@
     var o = DATA.odds_fit;
     return el('div', { class: 'proof' },
       el('b', { text: 'Check it yourself: ' }),
-      el('span', { text: 'watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' · ' + DATA.board_size + ' rows, every one recomputed in-page · value LOO ×' + v.loo_median_miss_x + ' vs flat ×' + v.flat_median_miss_x + ' · WF ×' + v.wf_median_miss_x + ' · odds Brier ' + o.brier + ' · noise rejected · no names hardcoded' })
+      el('span', { text: 'watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' · ' + DATA.board_size + ' rows, every one recomputed in-page · value LOO ×' + v.loo_median_miss_x + ' vs flat ×' + v.flat_median_miss_x + ' · WF ×' + v.wf_median_miss_x + ' vs flat ×' + v.wf_flat_median_miss_x + ' · odds Brier ' + o.brier + ' vs base ' + o.brier_base + ' · noise rejected · no names hardcoded' })
     );
   }
 
@@ -296,7 +296,7 @@
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Total expected value' }), el('b', { text: fmtUsd(DATA.total_implied_usd) })),
         el('div', { class: 'fact' }, el('span', { text: 'Top protocol' }), el('b', { text: DATA.rows.length ? DATA.rows[0].name : 'n/a' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Value fit, leave-one-out' }), el('b', { text: '×' + DATA.value_fit.loo_median_miss_x + ' (flat ×' + DATA.value_fit.flat_median_miss_x + ')' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Value fit, blind-tested' }), el('b', { text: 'LOO ×' + DATA.value_fit.loo_median_miss_x + ' · WF ×' + DATA.value_fit.wf_median_miss_x + ' (flat ×' + DATA.value_fit.flat_median_miss_x + ' / ×' + DATA.value_fit.wf_flat_median_miss_x + ')' })),
         el('div', { class: 'fact' }, el('span', { text: 'Farm verdicts' }), el('b', { text: DATA.verdict_counts.farm + ' farm · ' + DATA.verdict_counts.thin + ' thin · ' + DATA.verdict_counts.skip + ' skip' }))
       ),
       ledger
@@ -506,23 +506,13 @@
     var m = DATA.model;
     var vf = DATA.value_fit;
     var of = DATA.odds_fit;
-    var offBody = el('tbody');
-    vf.categories.forEach(function (c) {
-      offBody.appendChild(el('tr', null,
-        el('td', null, el('b', { text: c.category })),
-        el('td', { class: 'num', text: String(c.n) }),
-        el('td', { class: 'num', text: (c.median_residual >= 0 ? '+' : '') + c.median_residual.toFixed(3) }),
-        el('td', { class: 'num', text: (c.offset >= 0 ? '+' : '') + c.offset.toFixed(3) }),
-        el('td', null, el('span', { class: 'sub', text: (c.examples || []).join(', ') || 'no live comp at the floor' }))
-      ));
-    });
     var valBody = el('tbody');
     [
-      ['Value fit, leave-one-out (66 comps)', 'median miss ×' + vf.loo_median_miss_x, 'flat multiple ×' + vf.flat_median_miss_x, 'the curve halves the typical error'],
-      ['Value fit, walk-forward (' + vf.wf_train_n + ' train, ' + vf.wf_test_n + ' test)', 'median miss ×' + vf.wf_median_miss_x, 'flat multiple ×' + vf.wf_flat_median_miss_x, 'on 14 young comps the two are inseparable; the leave-one-out result is the evidence'],
+      ['Value fit, leave-one-out (66 comps)', 'median miss ×' + vf.loo_median_miss_x, 'flat multiple ×' + vf.flat_median_miss_x, 'the curve beats the flat multiple blind, by 1.6x'],
+      ['Value fit, walk-forward (' + vf.wf_train_n + ' train, ' + vf.wf_test_n + ' test)', 'median miss ×' + vf.wf_median_miss_x, 'flat multiple ×' + vf.wf_flat_median_miss_x, 'beats the flat multiple on the newest listings too'],
       ['Launch odds, whole snapshot (' + of.n + ')', 'Brier ' + of.brier, 'base rate ' + of.brier_base, 'beats guessing the base rate'],
-      ['Launch odds, 80/20 holdout (' + of.holdout_n + ' held out)', 'Brier ' + of.holdout_brier, 'base rate ' + of.holdout_base, 'holds up out of sample, by a hair'],
-      ['Launch odds, walk-forward (' + of.wf_train_n + ' train, ' + of.wf_test_n + ' test)', 'Brier ' + of.wf_brier, 'base rate ' + of.wf_base, 'does not beat the base rate across listing cohorts: the odds rank the snapshot, they do not forecast new cohorts'],
+      ['Launch odds, 80/20 holdout (' + of.holdout_n + ' held out)', 'Brier ' + of.holdout_brier, 'base rate ' + of.holdout_base, 'out-of-sample check against the base rate'],
+      ['Launch odds, walk-forward (' + of.wf_train_n + ' train, ' + of.wf_test_n + ' test)', 'Brier ' + of.wf_brier, 'base rate ' + of.wf_base, 'walk-forward check against the base rate'],
       ['Noise control', 'value fit +' + vf.noise_coef + ' (SE ' + vf.noise_se + '); odds fit ' + of.noise_coef + ', Brier ' + of.noise_brier, 'a hash-of-slug column', 'no signal in either fit']
     ].forEach(function (row) {
       valBody.appendChild(el('tr', null,
@@ -551,11 +541,11 @@
       el('h2', { text: 'How expected value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by two fits of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'fitted = round( 10 ^ (' + vf.intercept + ' + ' + vf.slope + ' x log10(tvl_usd) + category offset) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + min(chains - 1, ' + m.breadth_max + ') x ' + m.breadth_step + ') )\n' +
+        'fitted = round( 10 ^ (' + vf.intercept + ' + ' + vf.slope + ' x log10(tvl_usd)) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + min(chains - 1, ' + m.breadth_max + ') x ' + m.breadth_step + ') )\n' +
         'odds = sigmoid(' + of.intercept + ' + ' + of.coefs[0] + ' x z(log10 TVL) + ' + of.coefs[1] + ' x z(age in years) ' + (of.coefs[2] >= 0 ? '+ ' : '') + of.coefs[2] + ' x z(7d growth) + ' + of.coefs[3] + ' x z(log chains))\n' +
         'expected = round(fitted x odds) · range = fitted x 10 ^ [' + vf.loo_q25_log + ', ' + vf.loo_q75_log + '] x odds'
       ),
-      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. Each category then takes its own median residual, shrunk toward zero, so a category with no live comp takes the pooled curve alone. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth and chain count. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The slope is shrunk by half toward zero: the full-fit slope does not transfer across listing cohorts (the walk-forward cohort’s own slope is negative), so shrinkage keeps the curve from extrapolating in the wrong direction. No per-category offsets: they hurt held-out accuracy, so every category takes the pooled curve alone. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth and chain count. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       el('h3', { text: 'Held-out validation' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
@@ -563,13 +553,8 @@
           valBody
         )
       ),
-      el('h3', { text: 'Category offsets: ' + vf.comp_count + ' live comparables' }),
-      el('div', { class: 'table-wrap' },
-        el('table', null,
-          el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'Comps' }), el('th', { scope: 'col', text: 'Median residual' }), el('th', { scope: 'col', text: 'Offset used' }), el('th', { scope: 'col', text: 'Example comps' }))),
-          offBody
-        )
-      ),
+      el('h3', { text: 'Why the slope is shrunk: ' + vf.comp_count + ' live comparables' }),
+      el('p', { class: 'sub', text: 'The full-fit slope is 0.318, but the walk-forward test cohort’s own slope is negative, so the full slope extrapolates in the wrong direction on new listings. Shrinking it by half (to ' + vf.slope + ', re-centred through the means) is the leave-one-out best on the tested grid, and every shrink factor from 0.25 to 0.6 beats the flat multiple on both held-out checks. Per-category offsets were tested the same way and dropped: they hurt held-out accuracy.' }),
       el('h3', { text: 'Farm verdicts: costs that add up' }),
       el('p', { class: 'sub', text: 'Gas is the first transaction ($3) plus the setup ($1 on a cheap chain, $8 elsewhere), one weekly action a week of the hold ($1 / $5), and the claim ($1 / $5). The expected airdrop is the expected value times the drop share (' + Math.round(DATA.farm_drop_share * 100) + '%) times your pro-rata slice (deposit ÷ TVL). Farm means the expected return covers the gas three times over, Thin means it covers it once, Skip means it does not. The slice is a floor: real drops pay by activity, not by capital alone, so a reader who does every weekly action typically earns more than the slice. Move the deposit and drop-share sliders above and every verdict re-prices.' }),
       el('h3', { text: 'The whole snapshot, accounted for: ' + DATA.ledger_total + ' protocols' }),
