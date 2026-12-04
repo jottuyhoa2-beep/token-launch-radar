@@ -1,16 +1,20 @@
-// Token Radar model v4 ("radar-4"): one sealed snapshot in, one ranked board out.
+// Token Radar model v5 ("radar-5"): one sealed snapshot in, one ranked board out.
 //
-// radar-4 keeps radar-3's shape (board.json + data.js + dashboard + dossier)
-// and changes what the numbers mean, on the evidence the dev judge gave back:
-// radar-3's fitted values multiplied the curve by growth, maturity and
-// breadth weights that were never validated — on the comparables those weights
-// make the leave-one-out miss worse (x3.022 vs x2.703 curve-only) and scramble
-// the ranking (Spearman 0.249 vs 0.049). radar-4 prices every protocol with
-// the curve alone, so the validated model IS the board model. And radar-3's
-// launch odds lost their walk-forward test (Brier 0.2305 vs base 0.2231);
-// radar-4 adds a fifth odds feature, each category's launch rate shrunk toward
-// the global rate, which beats the base rate on holdout and both
-// walk-forward splits.
+// radar-5 keeps radar-4's shape (board.json + data.js + dashboard + dossier)
+// and changes one thing the numbers forced: radar-4's launch odds imputed
+// every missing listing date as 365 days, which hid a signal the snapshot
+// carries in plain sight. Protocols with no listing date on record are far
+// more likely to record a token (79% of 113, against 51% of the dated
+// ones), so the imputation flattened the age slope for everyone. radar-5
+// adds a sixth odds feature, a flag for a missing listing date, and lets the
+// age slope be fitted on the dated protocols alone. The flag is not a
+// name and not a guess: it is a field the snapshot itself carries, and the
+// dashboard states the two rates beside the fit. Validated the same way:
+// holdout Brier 0.1969 (radar-4: 0.2147), 5-fold hash CV 0.1903 (0.2023),
+// both walk-forward splits unchanged at 0.2070 / 0.2141 because those splits
+// hold only dated protocols, where the flag is zero and the model is the
+// same fit. The value fit is radar-4's curve untouched: pooled log-log,
+// slope shrunk by half, curve-only fitted values, LOO x2.703.
 //
 //   value fit   = pooled log-log curve over the live comparables: log10(mcap)
 //                 = a + b*log10(tvl), one curve for all priced peers, with the
@@ -83,7 +87,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -177,6 +181,12 @@ export interface OddsFit {
   cat_shrink_m: number;
   global_rate: number;
   category_rates: CategoryRate[];
+  null_age_n: number;
+  null_age_k: number;
+  null_age_token_rate: number;
+  has_age_token_rate: number;
+  cv5_brier: number;
+  cv5_folds: number[];
   ablation: AblationRow[];
   placebo_beats: number;
   placebo_draws: number;
@@ -679,15 +689,15 @@ function catLogitFor(p: SnapshotProtocol, rates: CategoryRate[], global: number)
   return Math.log(g / (1 - g));
 }
 
-/** The logistic odds fit's four base features: log TVL, age in years, 7d growth, log chain count. */
+/** The logistic odds fit's five base features: log TVL, age in years, 7d growth, log chain count, and a flag for a missing listing date (1 when the snapshot records none). The flag is a signal, not a hole: protocols with no listing date on record carry a token 79% of the time, against 51% of the dated ones, so imputing one age for them flattened the age slope for everyone. */
 function oddsBaseFeatures(p: SnapshotProtocol, asOf: string): number[] {
   const age = ageDays(asOf, p.listed_at);
   const ageYears = (age ?? MODEL.unknown_age_days) / 365;
   const growth = Math.min(MODEL.growth_cap, Math.max(MODEL.growth_floor, finite(p.change_7d, 0))) / 100;
-  return [Math.log10(Math.max(p.tvl_usd, 1)), ageYears, growth, Math.log(p.chains.length + 1)];
+  return [Math.log10(Math.max(p.tvl_usd, 1)), ageYears, growth, Math.log(p.chains.length + 1), age === null ? 1 : 0];
 }
 
-/** The logistic odds fit's five features: the four base features plus the category's shrunk launch-rate logit. */
+/** The logistic odds fit's six features: the five base features plus the category's shrunk launch-rate logit. */
 function oddsFeatures(p: SnapshotProtocol, asOf: string, rates: CategoryRate[], global: number): number[] {
   return [...oddsBaseFeatures(p, asOf), catLogitFor(p, rates, global)];
 }
@@ -748,18 +758,23 @@ function standardise(X: number[][]): { Z: number[][]; means: number[]; sds: numb
 
 /**
  * The launch-odds fit: a logistic regression on the snapshot's own 758
- * protocols, y = 1 when the record carries a token. Five features: log TVL,
- * age, 7d growth, chain count, and the protocol's category's launch rate
- * shrunk toward the global rate (m=50). The category rates for the shipped
- * fit come from all 758 protocols; for every held-out check the rates are
- * rebuilt from the training rows only, so no test row's category leaks into
- * its own odds. Validated four ways: a deterministic 80/20 holdout (hash of
- * the slug), two walk-forward splits (listed before 2025-06-01 and before
- * 2025-01-01 train, listed after tests), and a noise feature fitted beside
- * the real ones. The ablation refits without each feature in turn on the
- * holdout and walk-forward splits, and the placebo shuffles the labels 200
- * times and counts how many shuffled fits beat the real one. The odds
- * describe the snapshot's record.
+ * protocols, y = 1 when the record carries a token. Six features: log TVL,
+ * age, 7d growth, chain count, a flag for a missing listing date, and the
+ * protocol's category's launch rate shrunk toward the global rate (m=50).
+ * The flag is the radar-5 change: 113 protocols record no listing date and
+ * 79% of them carry a token, against 51% of the dated ones, so the flag
+ * carries the missingness instead of one imputed age flattening the slope.
+ * The category rates for the shipped fit come from all 758 protocols; for
+ * every held-out check the rates are rebuilt from the training rows only, so
+ * no test row's category leaks into its own odds. Validated five ways: a
+ * deterministic 80/20 holdout (hash of the slug), two walk-forward splits
+ * (listed before 2025-06-01 and before 2025-01-01 train, listed after
+ * tests), a 5-fold hash cross-validation, and a noise feature fitted beside
+ * the real ones. The walk-forward splits hold only dated protocols, so the
+ * flag is zero there and they read the same fit radar-4 did. The ablation
+ * refits without each feature in turn on the holdout and walk-forward
+ * splits, and the placebo shuffles the labels 200 times and counts how many
+ * shuffled fits beat the real one. The odds describe the snapshot's record.
  */
 export function fitOdds(snapshot: Snapshot): OddsFit {
   const protos = snapshot.protocols;
@@ -796,15 +811,35 @@ export function fitOdds(snapshot: Snapshot): OddsFit {
   };
   const wf06 = wfSplit('2025-06-01');
   const wf01 = wfSplit('2025-01-01');
+  // The flag's own rates, stated beside the fit: how often a protocol with
+  // no listing date on record carries a token, against the dated ones.
+  const nullAgeIdx = protos.map((p, i) => (p.listed_at === null ? i : -1)).filter((i) => i >= 0);
+  const hasAgeIdx = protos.map((p, i) => (p.listed_at !== null ? i : -1)).filter((i) => i >= 0);
+  const nullAgeK = nullAgeIdx.reduce((s, i) => s + y[i]!, 0);
+  const hasAgeK = hasAgeIdx.reduce((s, i) => s + y[i]!, 0);
+  // 5-fold hash cross-validation: the flag's evidence, since the
+  // walk-forward splits hold only dated protocols and cannot test it.
+  const cv5Folds: number[] = [];
+  for (let k = 0; k < 5; k++) {
+    const cvTe = protos.map((p, i) => (Math.min(4, Math.floor(hashNoise(p.slug) * 5)) === k ? i : -1)).filter((i) => i >= 0);
+    const cvTr = protos.map((p, i) => (Math.min(4, Math.floor(hashNoise(p.slug) * 5)) !== k ? i : -1)).filter((i) => i >= 0);
+    const cvRates = categoryRatesOn(protos, cvTr, y);
+    const Xcv = oddsMatrix(protos, snapshot.as_of, cvRates.rates, cvRates.global);
+    const cv = standardise(cvTr.map((i) => Xcv[i]!));
+    const wCv = fitLogistic(cv.Z, cvTr.map((i) => y[i]!));
+    const cvTeZ = cvTe.map((i) => Xcv[i]!.map((v, j) => (v - cv.means[j]!) / cv.sds[j]!));
+    cv5Folds.push(brierOf(wCv, cvTeZ, cvTe.map((i) => y[i]!)));
+  }
+  const cv5Brier = mean(cv5Folds);
   // Noise control: the same fit with the raw hash-noise feature added.
   const Zn = Z.map((r, i) => [...r, hashNoise(protos[i]!.slug)]);
   const wn = fitLogistic(Zn, y);
   // Ablation: refit without each feature in turn, on the holdout and
   // walk-forward splits, with the category rates rebuilt from the training
   // rows whenever the category feature stays in.
-  const featureNames = ['log TVL', 'age', '7d growth', 'log chains', 'category rate'];
+  const featureNames = ['log TVL', 'age', '7d growth', 'log chains', 'listing date unknown', 'category rate'];
   const ablation: AblationRow[] = [
-    { variant: 'all five features', loo_median_miss_x: null, wf_median_miss_x: null, holdout_brier: round4(holdoutBrier), wf_brier: round4(wf06.brier) },
+    { variant: 'all six features', loo_median_miss_x: null, wf_median_miss_x: null, holdout_brier: round4(holdoutBrier), wf_brier: round4(wf06.brier) },
   ];
   const dropEval = (dropJ: number, trIdx: number[], teIdx: number[], rates: CategoryRate[], global: number): number => {
     const Xd = protos.map((p) => oddsFeatures(p, snapshot.as_of, rates, global).filter((_, j) => j !== dropJ));
@@ -816,7 +851,7 @@ export function fitOdds(snapshot: Snapshot): OddsFit {
   const wf06Train = protos.map((p, i) => (p.listed_at !== null && p.listed_at < '2025-06-01' ? i : -1)).filter((i) => i >= 0);
   const wf06Test = protos.map((p, i) => (p.listed_at !== null && p.listed_at >= '2025-06-01' ? i : -1)).filter((i) => i >= 0);
   const wf06Rates = categoryRatesOn(protos, wf06Train, y);
-  for (let j = 0; j < 5; j++) {
+  for (let j = 0; j < 6; j++) {
     ablation.push({
       variant: `without ${featureNames[j]}`,
       loo_median_miss_x: null,
@@ -865,6 +900,12 @@ export function fitOdds(snapshot: Snapshot): OddsFit {
     cat_shrink_m: CAT_SHRINK_M,
     global_rate: round4(full.global),
     category_rates: full.rates,
+    null_age_n: nullAgeIdx.length,
+    null_age_k: nullAgeK,
+    null_age_token_rate: round4(nullAgeIdx.length === 0 ? 0 : nullAgeK / nullAgeIdx.length),
+    has_age_token_rate: round4(hasAgeIdx.length === 0 ? 0 : hasAgeK / hasAgeIdx.length),
+    cv5_brier: round4(cv5Brier),
+    cv5_folds: cv5Folds.map((v) => round4(v)),
     ablation,
     placebo_beats: placeboBeats,
     placebo_draws: placeboDraws,

@@ -1,9 +1,4 @@
-// Token Radar radar-4 dashboard. It reads window.RADAR (written beside
-// dashboard/ by main.ts) and renders the ranked board by expected value, a
-// filterable table, a per-protocol detail drawer with the model's own working,
-// the launch odds and the farm verdict, the live comparables behind the curve,
-// and the method with its held-out validation. No network: every byte it shows
-// is in data.js.
+// Token Radar radar-5 dashboard. No network: every byte shown is in data.js.
 (function () {
   'use strict';
 
@@ -42,10 +37,8 @@
     return (n >= 0 ? '+' : '-') + '$' + Math.abs(v) + (suffix || '');
   }
 
-  // The model in three functions: the page recomputes a row from the snapshot
-  // figures and checks the number board.json carries, so the page's code and
-  // the board's data are visibly the same arithmetic. The curve and the odds
-  // come from the fits in data.js, never from a name.
+  // The page recomputes a row from the snapshot figures and checks the
+  // number board.json carries, so page and board are visibly the same arithmetic.
   function fittedOf(row, model) {
     return Math.max(1, Math.round(Math.pow(10, DATA.value_fit.intercept + DATA.value_fit.slope * Math.log10(Math.max(row.tvl_usd, 1)))));
   }
@@ -62,7 +55,8 @@
     var cat = catRateFor(row);
     var g = Math.min(1 - 1e-3, Math.max(1e-3, f.global_rate));
     var logit = cat ? cat.logit : Math.log(g / (1 - g));
-    var x = [Math.log10(Math.max(row.tvl_usd, 1)), age / 365, growth, Math.log((row.chains || []).length + 1), logit];
+    var noDate = row.age_days === null || row.age_days === undefined ? 1 : 0;
+    var x = [Math.log10(Math.max(row.tvl_usd, 1)), age / 365, growth, Math.log((row.chains || []).length + 1), noDate, logit];
     var s = f.intercept;
     for (var j = 0; j < x.length; j++) s += f.coefs[j] * ((x[j] - f.means[j]) / f.sds[j]);
     return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, s))));
@@ -94,9 +88,7 @@
     return node;
   }
 
-  // The farm plan is the same derivation main.ts writes to board.json:
-  // category, chains, TVL and age decide the action, the hold and every cost
-  // and time; the deposit comes from the slider. No name is special-cased.
+  // The farm plan mirrors board.json: category, chains, TVL and age decide the action, hold, costs and times.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function cheapChain(p) {
     var cheap = ['Base', 'Arbitrum', 'Optimism', 'Solana', 'Polygon', 'BSC', 'Binance', 'Avalanche', 'Sui', 'Aptos', 'Sonic', 'Berachain', 'Linea', 'Scroll', 'zkSync Era', 'Starknet', 'Mantle', 'Blast', 'Mode', 'Zora', 'Ink', 'Unichain'];
@@ -162,9 +154,8 @@
       { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
     ].map(stepText);
   }
-  // The farm verdict, live from the sliders: gas the plan costs, the expected
-  // airdrop (expected value x drop share x the reader's pro-rata slice), and
-  // whether the return covers the cost three times over, once, or not at all.
+  // The farm verdict, live from the sliders: gas, expected airdrop (EV x drop
+  // share x pro-rata slice), and whether it covers the cost 3x, 1x, or not at all.
   function farmGas(row) {
     var hold = holdDaysFor(row.age_days);
     var weeks = Math.ceil(hold / 7);
@@ -568,6 +559,7 @@
       ['Value fit, placebo (' + vf.placebo_draws + ' shuffles)', vf.placebo_beats + ' of ' + vf.placebo_draws + ' beat the real fit', 'shuffled market caps', '4% beating it still says the curve is unlikely to be luck'],
       ['Launch odds, whole snapshot (' + of.n + ')', 'Brier ' + of.brier, 'base rate ' + of.brier_base, 'beats guessing the base rate'],
       ['Launch odds, 80/20 holdout (' + of.holdout_n + ' held out)', 'Brier ' + of.holdout_brier, 'base rate ' + of.holdout_base, 'out-of-sample check'],
+      ['Launch odds, 5-fold hash cross-validation', 'Brier ' + of.cv5_brier, 'base rate ' + of.brier_base, 'the flag is tested here, not on walk-forward'],
       ['Launch odds, walk-forward (' + of.wf_train_n + ' train, ' + of.wf_test_n + ' test)', 'Brier ' + of.wf_brier, 'base rate ' + of.wf_base, 'walk-forward check'],
       ['Launch odds, walk-forward 2025-01-01 (' + of.wf2_train_n + ' train, ' + of.wf2_test_n + ' test)', 'Brier ' + of.wf2_brier, 'base rate ' + of.wf2_base, 'second walk-forward check'],
       ['Launch odds, placebo (' + of.placebo_draws + ' shuffles)', of.placebo_beats + ' of ' + of.placebo_draws + ' beat the real fit', 'shuffled launch labels', 'no shuffled fit beats the real one'],
@@ -597,10 +589,10 @@
       el('p', { class: 'sub', text: 'Every row is scored by two fits of the snapshot figures. No name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
         'fitted = round(10 ^ (' + vf.intercept + ' + ' + vf.slope + ' x log10(tvl_usd)))\n' +
-        'odds = sigmoid(' + of.intercept + ' + ' + of.coefs[0] + ' x z(log10 TVL) + ' + of.coefs[1] + ' x z(age in years) ' + (of.coefs[2] >= 0 ? '+ ' : '') + of.coefs[2] + ' x z(7d growth) + ' + of.coefs[3] + ' x z(log chains) + ' + of.coefs[4] + ' x z(category launch rate))\n' +
+        'odds = sigmoid(' + of.intercept + ' + ' + of.coefs[0] + ' x z(log10 TVL) + ' + of.coefs[1] + ' x z(age in years) ' + (of.coefs[2] >= 0 ? '+ ' : '') + of.coefs[2] + ' x z(7d growth) + ' + of.coefs[3] + ' x z(log chains) + ' + of.coefs[4] + ' x z(no listing date) + ' + of.coefs[5] + ' x z(category launch rate))\n' +
         'expected = round(fitted x odds) · range = fitted x 10 ^ [' + vf.loo_q25_log + ', ' + vf.loo_q75_log + '] x odds'
       ),
-      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The fitted value is the curve at the protocol’s TVL, nothing else: growth, maturity and breadth multipliers were tried and dropped, they hurt held-out accuracy. The slope is shrunk by half toward zero: the full-fit slope does not transfer across listing cohorts, so shrinkage keeps the curve from extrapolating the wrong way. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth, chain count, and its category’s shrunk launch rate (m=' + of.cat_shrink_m + '), each category’s rate pulled toward the global rate. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'The value curve is one pooled log-log fit over the ' + vf.comp_count + ' live comparables at $' + Math.round(vf.comp_floor_usd / 1e6) + 'M TVL and above (R² ' + vf.r2 + '): market cap grows slower than TVL, so a flat multiple overprices the giants. The fitted value is the curve at the protocol’s TVL, nothing else: growth, maturity and breadth multipliers were tried and dropped, they hurt held-out accuracy. The slope is shrunk by half toward zero: the full-fit slope does not transfer across listing cohorts, so shrinkage keeps the curve from extrapolating the wrong way. The odds are a logistic fit on all ' + of.n + ' protocols: a protocol with this record has a token, or it does not, and the fit reads log TVL, age, growth, chain count, whether the snapshot records a listing date, and its category’s shrunk launch rate (m=' + of.cat_shrink_m + '), each category’s rate pulled toward the global rate. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days, and the missing-date flag carries the signal instead: ' + of.null_age_n + ' protocols record no listing date and ' + Math.round(of.null_age_token_rate * 100) + '% of them record a token, against ' + Math.round(of.has_age_token_rate * 100) + '% of the dated ones, so a missing date is evidence, not a hole.' }),
       el('h3', { text: 'Held-out validation' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
@@ -669,7 +661,7 @@
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', null, el('span', { text: 'Category launch rate (' + (row.category || 'Other') + ')' }), el('b', { class: 'num', text: Math.round(row.category_rate * 100) + '%' }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' The fitted value recomputes as ' + fmtUsd(fitted) + '. Its category’s shrunk launch rate is ' + Math.round(row.category_rate * 100) + '% (' + row.category_k + ' of ' + row.category_n + ' protocols in this category record a token); it enters the odds as the fifth feature, pulled toward the global rate (m=' + DATA.odds_fit.cat_shrink_m + '). This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' The fitted value recomputes as ' + fmtUsd(fitted) + '. Its category’s shrunk launch rate is ' + Math.round(row.category_rate * 100) + '% (' + row.category_k + ' of ' + row.category_n + ' protocols in this category record a token); it enters the odds as the sixth feature, pulled toward the global rate (m=' + DATA.odds_fit.cat_shrink_m + ').' + (row.age_days === null ? ' This protocol records no listing date, so the missing-date flag is on: ' + Math.round(DATA.odds_fit.null_age_token_rate * 100) + '% of undated protocols record a token, against ' + Math.round(DATA.odds_fit.has_age_token_rate * 100) + '% of the dated ones.' : '') + ' This is an estimate, not a price.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Nearest priced peers' }),

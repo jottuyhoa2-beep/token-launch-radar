@@ -1,4 +1,4 @@
-# Token Launch Radar — radar-4
+# Token Launch Radar — radar-5
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/jottuyhoa2-beep/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
@@ -31,19 +31,25 @@ bounty, $1,325 in USDC.
   (median miss x2.70, against x4.42 for a flat multiple) and walk-forward
   (x2.73 against x3.28), both by brute-force refit.
 - Fits launch odds with a logistic regression on the snapshot's own 758
-  protocols (log TVL, age, 7d growth, chain count, and the category's
-  shrunk launch rate, m=50): Brier 0.191 against a 0.248 base rate,
-  0.215 on an 80/20 holdout (base 0.249) and 0.207 walk-forward
-  (base 0.223). A hash-of-slug noise feature fitted beside the real ones
-  moves nothing (noise Brier 0.191).
+  protocols (log TVL, age, 7d growth, chain count, a flag for a missing
+  listing date, and the category's shrunk launch rate, m=50): Brier 0.180
+  against a 0.248 base rate, 0.197 on an 80/20 holdout (base 0.249),
+  0.190 on 5-fold hash cross-validation, and 0.207 walk-forward
+  (base 0.223). The flag is the radar-5 change: 113 protocols record no
+  listing date and 79% of them record a token, against 51% of the dated
+  ones, so radar-4's single imputed age of 365 days flattened the age
+  slope for everyone. Dropping the flag puts the holdout Brier back to
+  0.215, the radar-4 number, as the Method tab's ablation shows. A
+  hash-of-slug noise feature fitted beside the real ones moves nothing
+  (noise Brier 0.180).
 - Expected value = the fitted value if it launches, times the odds that
   it does, with the middle-half range from the leave-one-out residuals.
-  Total expected value $1.27B; top is Bittensor dTAO at $16.1M.
+  Total expected value $1.16B; top is DeFi Saver Asset Management at $17.7M.
 - Every row carries a six-step farm plan with a cost and a time for each
   step, and a verdict: Farm, Thin or Skip, from the expected airdrop
   against the gas the plan costs, at a deposit and drop share the reader
-  can slide. At the defaults ($1,000, 5%) the board holds 17 Farm, 43
-  Thin and 138 Skip.
+  can slide. At the defaults ($1,000, 5%) the board holds 15 Farm, 37
+  Thin and 146 Skip.
 
 ## Run it
 
